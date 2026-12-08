@@ -217,7 +217,7 @@ function startGame(){
  try{localStorage.setItem('artillery-cfg',JSON.stringify(cfg));}catch(e){}
  goShop();
 }
-function goShop(){if(online()){net.buyList=[];showShop(players.find(p=>p.local));return;}players.filter(p=>p.type!=='human').forEach(autoBuy);shopQ=players.filter(p=>p.type==='human');nextShop();}
+function goShop(){if(online()){phase='shop';net.buyList=[];showShop(players.find(p=>p.local));return;}players.filter(p=>p.type!=='human').forEach(autoBuy);shopQ=players.filter(p=>p.type==='human');nextShop();}
 function nextShop(){const p=shopQ.shift();if(p)showShop(p);else newRound();}
 function buy(p,o){if(p.money<o.price)return;p.money-=o.price;if(o.pack)p.inv[o.id]=(p.inv[o.id]||0)+o.pack;else p.items[o.id]++;}
 function autoBuy(p){
@@ -236,7 +236,7 @@ function newRound(){
   return{p,x,y,hp:100,ang:p.ang!=null?p.ang:(x<W/2?55:125),pow:p.pow!=null?p.pow:420,alive:true,shield:sh,vy:0,falling:false,fallY:0,chute:false,w:0,last:null,ai:null};
  });
  cur=R()*n|0;wind=Math.round(rr(-35,35));
- ov.classList.add('hide');startTurn();
+ shopEnd=Infinity;shopKey='';ov.classList.add('hide');ov.innerHTML='';startTurn();
 }
 function validW(t,i){for(let k=0;k<WEAP.length;k++){const j=(i+k)%WEAP.length,id=WEAP[j].id;if(id==='baby'||(t.p.inv[id]||0)>0)return j;}return 0;}
 function cycleW(d){
@@ -262,18 +262,30 @@ function fire(t){
 }
 function endTurn(){
  const alive=tanks.filter(t=>t.alive);
- if(alive.length<=1){phase='over';syncUI();setTimeout(()=>roundEnd(alive[0]),1100);return;}
+ if(alive.length<=1){phase='over';syncUI();const rr0=round,tn0=turnNo;setTimeout(()=>{if(phase==='over'&&round===rr0&&turnNo===tn0)roundEnd(alive[0]);},1100);return;}
  let n=cur;do{n=(n+1)%tanks.length}while(!tanks[n].alive);cur=n;
  wind=clamp(wind+Math.round(rr(-8,8)),-50,50);
  startTurn();
 }
 function roundEnd(w){
+ if(online()&&net.role==='guest'){phase='over';syncUI();checkRoundEnd();return;}
  for(const p of players)p.money+=1000;
  if(w){w.p.wins++;w.p.money+=3000;}
+ if(online()&&net.role==='host'){quantize();net.r.presence({re:{r:round,w:w?players.indexOf(w.p):-1},snap:encodeSnap(),sn:-1}).catch(()=>{});}
+ showRoundEnd(w?w.p:null);
+}
+function checkRoundEnd(){
+ const h=net&&net.host;if(!online()||net.role!=='guest'||!h||!h.re||h.re.r!==round||h.sn!==-1||!h.snap||net.endShown===round)return;
+ if(phase==='shop')return;
+ try{const o=JSON.parse(h.snap);net.endShown=round;applySnap(o);}catch(e){return;}
+ projs=[];pend=[];booms=[];fires=[];rollers=[];diggers=[];hang=new Map();phase='over';syncUI();
+ showRoundEnd(players[h.re.w]||null);
+}
+function showRoundEnd(wp){
  const last=round>=rounds;
  const tbl=players.slice().sort((a,b)=>b.wins-a.wins||b.kills-a.kills);
  ov.innerHTML=`<div class="panel"><h2>Round ${round}/${rounds}</h2>
- <h1 style="font-size:clamp(18px,5vw,26px)">${w?esc(w.p.name)+' wins!':'Draw! Nobody survived.'}</h1>
+ <h1 style="font-size:clamp(18px,5vw,26px)">${wp?esc(wp.name)+' wins!':'Draw! Nobody survived.'}</h1>
  ${scoreTable(tbl)}
  <button class="btn" data-act="${last?'final':'shop'}">${last?'Final results':'To the shop'}</button></div>`;
  ov.classList.remove('hide');
@@ -613,9 +625,11 @@ function applySnap(o){
 }
 function tryApplySnap(force){
  if(!online()||net.role!=='guest')return;
+ if(phase!=='aim'&&phase!=='over'&&!force)return;
  if(force&&net.host&&typeof net.host.sn==='number'&&net.host.sn>turnNo&&net.host.snap){try{const o=JSON.parse(net.host.snap);if(applySnap(o)){projs=[];pend=[];booms=[];fires=[];rollers=[];diggers=[];hang=new Map();startTurnUI();showNetMsg('You were away. Caught up with the game.');setTimeout(()=>{if($('netMsg').textContent.startsWith('You were away'))showNetMsg('');},3000);}}catch(e){}return;}
- if(phase!=='aim')return;
+ if(phase!=='aim'&&phase!=='over')return;
  const o=net.host;if(!o||typeof o.sn!=='number'||o.sn<turnNo||net.snapN===o.sn)return;
+ if(phase==='over'&&!(o.sn>turnNo))return;
  if(!o.snap){if(o.sn===turnNo)net.snapN=turnNo;return;}
  try{if(applySnap(JSON.parse(o.snap)))startTurnUI();}catch(e){}
 }
@@ -627,13 +641,14 @@ function netShopDone(){
  ov.innerHTML=`<div class="panel"><h2>Shop</h2><p class="sub">Waiting for the others to finish shopping…</p></div>`;
  checkShop();
 }
+const GAME_VER='2026-12-08c';
 const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789',MAXNET=4;
 function myId(){let id='';try{id=localStorage.getItem('artillery-id')||'';}catch(e){}if(!/^[a-z0-9]{10}$/.test(id)){id='';for(let i=0;i<10;i++)id+='abcdefghijkmnpqrstuvwxyz23456789'[Math.random()*32|0];try{localStorage.setItem('artillery-id',id);}catch(e){}}return id;}
 async function enterRoom(code,role){
  const r=await room.join('artillery-'+code.toLowerCase(),role);
  net={r,role,code,id:myId(),started:false,host:null,others:[],shots:{},kicks:{},kDone:{},goneSince:{},snapN:-1,myBuy:null,applied:0,buyList:[],unsub:null};
  net.name=(cfg.rows[0].name||'').trim().slice(0,14)||(role==='host'?'Host':'Guest');
- r.presence({g:1,role,id:net.id,name:net.name}).catch(()=>{});
+ r.presence({g:1,v:GAME_VER,role,id:net.id,name:net.name}).catch(()=>{});
  net.unsub=r.onPeers(onNet,()=>{showNetMsg('Connection lost.');});
  renderLobby();
 }
@@ -650,7 +665,8 @@ async function joinGame(){
  try{await enterRoom(code,'guest');}catch(e){netErr('Could not join. Check the code and try again.');}
 }
 function netErr(m){const e=$('netErr');if(e)e.textContent=m;}
-const lobbyGuests=()=>net.others.filter(o=>o.role==='guest').slice(0,MAXNET-1);
+const lobbyGuests=()=>net.others.filter(o=>o.role==='guest'&&o.v===GAME_VER).slice(0,MAXNET-1);
+const oldGuests=()=>net.others.filter(o=>o.role==='guest'&&o.v!==GAME_VER);
 function netStart(){
  if(!net||net.role!=='host')return;const gs=lobbyGuests();if(!gs.length)return;
  const st={seed:(Math.random()*4294967296)>>>0,rounds:cfg.rounds,ids:[net.id,...gs.map(g=>g.id)],names:[net.name,...gs.map(g=>String(g.name||'Guest').slice(0,14))],id:Date.now()};
@@ -682,7 +698,7 @@ function onNet(ch){
  net.host=net.role==='host'?null:net.others.find(o=>o.role==='host')||null;
  const h=net.host;
  if(!net.started){
-  if(net.role==='guest'&&h&&validStart(h.start)){
+  if(net.role==='guest'&&h&&h.v===GAME_VER&&validStart(h.start)){
    if(h.start.ids.includes(net.id)){if(h.snap&&typeof h.sn==='number')resumeFrom(h);else startOnline(h.start);return;}
    net.late=true;
   }
@@ -691,7 +707,7 @@ function onNet(ch){
  const nowT=performance.now();for(const p of players){if(p.local)continue;if(seen.has(p.role))delete net.goneSince[p.role];else if(!net.goneSince[p.role])net.goneSince[p.role]=nowT;}
  const gone=players.filter(p=>!p.local&&!seen.has(p.role)).map(p=>p.name);
  showNetMsg(gone.length?gone.join(', ')+' left. If they are not back in 20 s, their tank blows up on their turn!':'');
- collect();tryApplySnap();
+ collect();tryApplySnap();checkRoundEnd();
  const t=tanks[cur];
  if(phase==='aim'&&t&&t.p.local===false){
   const o=net.others.find(q=>q.id===t.p.role);
@@ -740,11 +756,13 @@ function renderLobby(){
   ov.innerHTML=`<div class="panel"><h2>Online game</h2><p class="sub">Send this code to up to ${MAXNET-1} friends. They open this game${netKind==='peer'?' at the same address':''}, tap Join and type it.</p>
   <h1 style="font-size:clamp(34px,12vw,56px);letter-spacing:.15em;-webkit-user-select:text;user-select:text">${esc(net.code)}</h1>
   <div class="sub">${row(net.name,0,true)}${gs.map((g,i)=>row(String(g.name||'Guest').slice(0,14),i+1,false)).join('')}${gs.length<MAXNET-1?'<div style="opacity:.6">Waiting for players to join…</div>':''}</div>
+  ${oldGuests().length?`<p class="sub" style="color:var(--hot)">${oldGuests().map(g=>esc(String(g.name||'Guest').slice(0,14))).join(', ')} ${oldGuests().length>1?'have':'has'} an older version of the game. Ask them to reload the page, then join again.</p>`:''}
   <p class="sub">${cfg.rounds} rounds. Start when everyone is in.</p>
   <button class="btn" data-act="netstart" ${gs.length?'':'disabled style="opacity:.4"'}>${gs.length?`START WITH ${gs.length+1} PLAYERS`:"START"}</button>${cancel}</div>`;
  }else{
   const h=net.host,list=net.others.filter(o=>o.role==='guest');
   ov.innerHTML=`<div class="panel"><h2>Online game ${esc(net.code)}</h2>
+  ${h&&h.v!==GAME_VER?'<p class="sub" style="color:var(--hot)">The host has a different version of the game. Both of you should reload the page (pull down to refresh), then try again.</p>':''}
   <p class="sub">${net.late?'This game has already started without you. Ask the host to start a new one.':h?`Connected to <b>${esc(String(h.name||'').slice(0,14))}</b>. Waiting for them to start…`:'Looking for the host… Check the code if this takes long.'}</p>
   ${h?`<div class="sub">${row(String(h.name||'Host').slice(0,14),0,false)}<div>■ ${esc(net.name)} (you)</div>${list.map(g=>`<div>■ ${esc(String(g.name||'Guest').slice(0,14))}</div>`).join('')}</div>`:''}${cancel}</div>`;
  }
@@ -878,7 +896,7 @@ function timers(now){
   }else if(online()&&net.role==='host')proxyTurn(now);
  }else tEl.textContent='';
  const st=$('shopT');
- if(st&&ov.querySelector('[data-act="shopdone"]')){
+ if(st&&!ov.classList.contains('hide')&&ov.querySelector('[data-act="shopdone"]')){
   const left=Math.max(0,Math.ceil((shopEnd-now)/1000));st.textContent=left+' s left';
   if(now>=shopEnd){shopEnd=Infinity;if(online())netShopDone();else nextShop();}
  }
