@@ -185,7 +185,7 @@ function stepHang(){
 }
 function crater(x,y,r){
  for(let i=Math.max(0,Math.ceil(x-r));i<=Math.min(W-1,Math.floor(x+r));i++){
-  land(i);const dy=Math.sqrt(r*r-(i-x)**2),top=y-dy,bot=y+dy,h=ter[i];
+  land(i);const dx=i-x,dy=Math.sqrt(r*r-dx*dx),top=y-dy,bot=y+dy,h=ter[i];
   if(bot<=h)continue;
   if(top<=h)ter[i]=Math.min(H,bot);
   else{ter[i]=Math.min(H,bot);hang.set(i,{a:h,b:top,len:top-h,v:0});}
@@ -193,7 +193,7 @@ function crater(x,y,r){
 }
 function addDirt(x,y,r){
  for(let i=Math.max(0,Math.ceil(x-r));i<=Math.min(W-1,Math.floor(x+r));i++){
-  land(i);const dy=Math.sqrt(r*r-(i-x)**2),L=1.6*dy;if(L<1)continue;const a=Math.min(y-dy,ter[i]-L);hang.set(i,{a,b:a+L,len:L,v:0});
+  land(i);const dx=i-x,dy=Math.sqrt(r*r-dx*dx),L=1.6*dy;if(L<1)continue;const a=Math.min(y-dy,ter[i]-L);hang.set(i,{a,b:a+L,len:L,v:0});
  }
 }
 
@@ -588,8 +588,9 @@ function sendSnap(){
  net.r.presence({snap:str,sn:turnNo}).catch(()=>{});
 }
 function applySnap(o){
- const bin=atob(o.t);let i=0,prev=0;
- for(let x=0;x<W;x++){let z=0,sh=0,b;do{b=bin.charCodeAt(i++)||0;z|=(b&127)<<sh;sh+=7;}while(b&128&&sh<28);prev+=z&1?-(z+1)/2:z/2;ter[x]=clamp(prev,0,H);}
+ const bin=atob(o.t);let i=0,prev=0,drift=0;
+ for(let x=0;x<W;x++){let z=0,sh=0,b;do{b=bin.charCodeAt(i++)||0;z|=(b&127)<<sh;sh+=7;}while(b&128&&sh<28);prev+=z&1?-(z+1)/2:z/2;const nv=clamp(prev,0,H);if(Math.abs(nv-ter[x])>2)drift++;ter[x]=nv;}
+ if(drift>20&&tanks.length&&net.snapN>0){showNetMsg('Synced with the host.');setTimeout(()=>{if($('netMsg').textContent==='Synced with the host.')showNetMsg('');},2500);}
  if(players.length!==o.p.length)return false;
  o.p.forEach((a,k)=>{const p=players[k];p.name=String(a[0]).slice(0,14);p.money=+a[1]|0;p.wins=+a[2]|0;p.kills=+a[3]|0;p.inv=cleanInv(a[4],WEAP.map(w=>w.id));p.items=cleanInv(a[5],['shield','para']);});
  tanks=o.k.map(a=>{const p=players[a[0]]||players[0],old=tanks.find(t=>t.p===p),keep=p.local&&old&&net.snapN!==o.n&&turnNo===o.n;
@@ -705,7 +706,10 @@ function checkShop(){
 function leaveNet(){if(!net)return;try{net.unsub&&net.unsub();net.r.leave();}catch(e){}net=null;showNetMsg('');}
 function showNetMsg(m){const e=$('netMsg');e.textContent=m;e.style.display=m?'block':'none';}
 function renderNetBox(){
- const b=$('netBox');if(!b)return;
+ const b0=$('netBox');if(!b0)return;
+ const inApp=/FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\/|MicroMessenger/i.test(navigator.userAgent);
+ const hint=inApp?'<p class="help" style="margin:4px 0 8px;color:var(--gold)">You opened this inside an app (e.g. Messenger). Its built-in browser can pause or reload the game when you switch apps. For online play, use the ⋯ menu and choose Open in browser.</p>':'';
+ const b={set innerHTML(h){b0.innerHTML=hint+h;}};
  if(netState==='connecting'){b.innerHTML='<p class="help" style="margin:4px 0">Checking whether online play is available…</p>';return;}
  if(netState!=='ok'){b.innerHTML=netKind==='peer'?'<p class="help" style="margin:4px 0">Online play could not load. Check your internet connection and reload the page.</p>':'<p class="help" style="margin:4px 0">Online play needs everyone signed in to Claude, with your friends invited to this game by email from the Share menu. People who open it through a public link can still play on one device.</p>';return;}
  b.innerHTML=`<p class="help" style="margin:4px 0 8px">Your name is Player 1's name above. One of you hosts and shares the code, the others join with it.${netKind==='peer'?' No sign-up needed. A few strict networks (some mobile or work Wi-Fi) can block the connection.':''}</p>
